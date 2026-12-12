@@ -74,6 +74,23 @@ describe("global authentication", () => {
     expect((await app.inject({ method, url })).statusCode).toBe(401);
   });
 
+  it("accepts x-goog-api-key as an alternative credential and rejects ?key=", async () => {
+    const ok = await app.inject({
+      method: "GET",
+      url: "/health",
+      headers: { "x-goog-api-key": "test-key" },
+    });
+    expect(ok.statusCode).toBe(200);
+    const wrong = await app.inject({
+      method: "GET",
+      url: "/health",
+      headers: { "x-goog-api-key": "nope" },
+    });
+    expect(wrong.statusCode).toBe(401);
+    const queryKey = await app.inject({ method: "GET", url: "/health?key=test-key" });
+    expect(queryKey.statusCode).toBe(401);
+  });
+
   it("honors API_KEY from deps.env when the parameter is omitted", async () => {
     const scoped = buildServer(undefined, { store, env: { API_KEY: "env-key" }, logger: false });
     try {

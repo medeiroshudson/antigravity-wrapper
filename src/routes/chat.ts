@@ -120,7 +120,7 @@ const KNOWN_BODY_FIELDS = new Set([
  * client re-issued every ~0.5s while stuck in "thinking", so the loop never ended. It is
  * reported as a 400 the client treats as final, naming the model and saying to try another.
  */
-function mapTurnError(
+export function mapTurnError(
   error: unknown,
   model: string,
   fallback: number,

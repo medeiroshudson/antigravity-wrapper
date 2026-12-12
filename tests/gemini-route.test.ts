@@ -1,0 +1,212 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { FastifyInstance } from "fastify";
+import { buildServer } from "../src/server.js";
+import { AccountStore } from "../src/lib/accounts/store.js";
+import { applyCatalog, resetRegistryForTests } from "../src/config/models.js";
+import { CATALOG } from "./fixtures/catalog.js";
+import { resetConversationRegistryForTests } from "../src/lib/chat/identity.js";
+
+const ENV = { ANTIGRAVITY_CLIENT_ID: "c", ANTIGRAVITY_CLIENT_SECRET: "s" };
+let app: FastifyInstance;
+let store: AccountStore;
+
+function seed(id = "a1") {
+  store.upsertAccount({
+    id,
+    email: `${id}@x.com`,
+    refreshToken: "r",
+    accessToken: "tok",
+    accessExpiresAt: Date.now() + 3_600_000,
+    projectId: "aicode-consumers",
+  });
+}
+
+const TEXT_SSE = [
+  'data: {"response":{"candidates":[{"content":{"parts":[{"text":"ola"}]}}]}}\n\n',
+  'data: {"response":{"candidates":[{"content":{"parts":[]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":1,"totalTokenCount":6}}}\n\n',
+  "data: [DONE]\n\n",
+].join("");
+
+function fetchOk(body = TEXT_SSE): typeof fetch {
+  return vi.fn(async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(body));
+        c.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+  }) as unknown as typeof fetch;
+}
+
+function fetchCapture(): { fetchImpl: typeof fetch; envelope: () => Record<string, unknown> | null } {
+  let captured: Record<string, unknown> | null = null;
+  const impl = vi.fn(async (_url: string, init?: RequestInit) => {
+    captured = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(TEXT_SSE));
+        c.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+  }) as unknown as typeof fetch;
+  return { fetchImpl: impl, envelope: () => captured };
+}
+
+const BODY = { contents: [{ role: "user", parts: [{ text: "oi" }] }] };
+
+beforeEach(() => {
+  store = new AccountStore(":memory:");
+  applyCatalog(CATALOG);
+  resetConversationRegistryForTests();
+  seed();
+});
+
+afterEach(async () => {
+  await app.close();
+  store.close();
+  resetRegistryForTests();
+});
+
+describe("native Gemini routes", () => {
+  it("generateContent returns a native-shaped response via x-goog-api-key", async () => {
+    app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1beta/models/gemini-3.8-flash:generateContent",
+      headers: { "x-goog-api-key": "test-key" },
+      payload: BODY,
+    });
+    expect(res.statusCode).toBe(200);
+    const json = res.json();
+    expect(json.candidates[0].content.parts[0].text).toBe("ola");
+    expect(json.candidates[0].finishReason).toBe("STOP");
+    expect(json.modelVersion).toContain("gemini-3.8-flash");
+    expect(json.usageMetadata).toMatchObject({ promptTokenCount: 5, totalTokenCount: 6 });
+  });
+
+  it("also accepts the Bearer credential", async () => {
+    app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1beta/models/gemini-3.8-flash:generateContent",
+      headers: { authorization: "Bearer test-key" },
+      payload: BODY,
+    });
+    expect(res.statusCode).toBe(200);
+  });
+
+  it("rejects a wrong x-goog-api-key with 401", async () => {
+    app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1beta/models/gemini-3.8-flash:generateContent",
+      headers: { "x-goog-api-key": "wrong" },
+      payload: BODY,
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("returns a Google-shaped 404 for an unknown model", async () => {
+    app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1beta/models/does-not-exist:generateContent",
+      headers: { "x-goog-api-key": "test-key" },
+      payload: BODY,
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toMatchObject({ error: { code: 404, status: "NOT_FOUND" } });
+  });
+
+  it("rejects unsupported top-level fields with a named 400", async () => {
+    app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1beta/models/gemini-3.8-flash:generateContent",
+      headers: { "x-goog-api-key": "test-key" },
+      payload: { ...BODY, safetySettings: [{ category: "HARM_CATEGORY_HATE_SPEECH" }] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toContain("safetySettings");
+    expect(res.json().error.status).toBe("INVALID_ARGUMENT");
+  });
+
+  it("rejects streaming without alt=sse", async () => {
+    app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1beta/models/gemini-3.8-flash:streamGenerateContent",
+      headers: { "x-goog-api-key": "test-key" },
+      payload: BODY,
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("streams native SSE events without [DONE]", async () => {
+    app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+      headers: { "x-goog-api-key": "test-key" },
+      payload: BODY,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toContain("text/event-stream");
+    expect(res.body).toContain('"text":"ola"');
+    expect(res.body).not.toContain("[DONE]");
+    expect(res.body).toContain('"finishReason":"STOP"');
+  });
+
+  it("returns 404 for an unknown action", async () => {
+    app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1beta/models/gemini-3.8-flash:countTokens",
+      headers: { "x-goog-api-key": "test-key" },
+      payload: BODY,
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.status).toBe("NOT_FOUND");
+  });
+
+  it("lists models in Google shape", async () => {
+    app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
+    const res = await app.inject({
+      method: "GET",
+      url: "/v1beta/models",
+      headers: { "x-goog-api-key": "test-key" },
+    });
+    expect(res.statusCode).toBe(200);
+    const names = (res.json().models as Array<{ name: string }>).map((m) => m.name);
+    expect(names).toContain("models/gemini-3.8-flash");
+  });
+
+  it("sends contents upstream verbatim and honors client thinkingConfig", async () => {
+    const { fetchImpl, envelope } = fetchCapture();
+    app = buildServer("test-key", { store, env: ENV, fetchImpl, logger: false });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1beta/models/gemini-3.8-flash:generateContent",
+      headers: { "x-goog-api-key": "test-key" },
+      payload: {
+        contents: [{ role: "user", parts: [{ text: "oi" }] }],
+        systemInstruction: { parts: [{ text: "be brief" }] },
+        generationConfig: { thinkingConfig: { thinkingLevel: "XHIGH" } },
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    const request = (envelope()?.request ?? {}) as {
+      contents: unknown;
+      systemInstruction?: { parts?: Array<{ text?: string }> };
+      generationConfig?: { thinkingConfig?: unknown };
+    };
+    expect(request.contents).toEqual([{ role: "user", parts: [{ text: "oi" }] }]);
+    expect(request.systemInstruction?.parts?.[0]?.text).toBe("be brief");
+    expect(request.generationConfig?.thinkingConfig).toEqual({
+      includeThoughts: true,
+      thinkingLevel: "XHIGH",
+    });
+  });
+});

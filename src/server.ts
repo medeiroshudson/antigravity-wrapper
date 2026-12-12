@@ -11,6 +11,7 @@ import { toOpenAIErrorBody } from "./lib/openai-format/index.js";
 import { startCatalogRefresh } from "./lib/runtime.js";
 import { accountsRoutes } from "./routes/accounts.js";
 import { chatRoutes } from "./routes/chat.js";
+import { geminiRoutes } from "./routes/gemini.js";
 import { imagesRoutes } from "./routes/images.js";
 import { modelsRoutes } from "./routes/models.js";
 
@@ -77,9 +78,14 @@ export function buildServer(
   app.addHook("onRequest", async (request, reply) => {
     const header = request.headers.authorization;
     const match = typeof header === "string" ? /^Bearer ([^\s,]+)$/i.exec(header) : null;
-    const provided = Buffer.from(match?.[1] ?? "");
+    const googKeyRaw = request.headers["x-goog-api-key"];
+    const googKey = typeof googKeyRaw === "string" ? googKeyRaw : "";
     const wanted = Buffer.from(expected);
-    const valid = provided.length === wanted.length && timingSafeEqual(provided, wanted);
+    const validFor = (value: string): boolean => {
+      const provided = Buffer.from(value);
+      return provided.length === wanted.length && timingSafeEqual(provided, wanted);
+    };
+    const valid = validFor(match?.[1] ?? "") || validFor(googKey);
     if (!valid) {
       request.log.warn(
         { url: request.url, method: request.method, remoteAddress: request.ip },
@@ -98,6 +104,7 @@ export function buildServer(
 
   app.register(modelsRoutes, deps);
   app.register(chatRoutes, deps);
+  app.register(geminiRoutes, deps);
   app.register(accountsRoutes, deps);
   app.register(imagesRoutes, deps);
 
