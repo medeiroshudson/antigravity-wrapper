@@ -117,6 +117,24 @@ describe("TurnRunner", () => {
     });
   });
 
+  it("thinkingConfigOverride wins over the catalog-derived thinking config", async () => {
+    const bodies: Array<Record<string, any>> = [];
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, any>);
+      return sse(TEXT_SSE);
+    }) as unknown as typeof fetch;
+    const runner = new TurnRunner({ accounts: service([snapshot("a1")]), fetchImpl });
+    await runner.run({
+      ...BASE,
+      effort: "low",
+      thinkingConfigOverride: { includeThoughts: true, thinkingLevel: "XHIGH" },
+    });
+    expect(bodies[0]?.request.generationConfig.thinkingConfig).toEqual({
+      includeThoughts: true,
+      thinkingLevel: "XHIGH",
+    });
+  });
+
   it("keeps the cascade id and the serving account across turns of one conversation", async () => {
     // Measured 2026-11-09: one conversation keeps `cascade_id`/`trajectory_id`/`sessionId`
     // and only advances the step; a pool that rotates accounts mid-conversation makes one

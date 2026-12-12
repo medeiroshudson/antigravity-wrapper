@@ -5,6 +5,7 @@ import {
   getModelEnum,
   getThinkingConfig,
   type ReasoningEffort,
+  type ThinkingConfig,
 } from "../../config/models.js";
 import { t } from "../../i18n/index.js";
 import type { AccountService } from "../accounts/service.js";
@@ -53,6 +54,8 @@ export interface TurnInput {
   contents: GeminiContent[];
   systemInstruction: string;
   effort: ReasoningEffort;
+  /** Client-supplied thinking config (native route); wins over the catalog-derived one. */
+  thinkingConfigOverride?: ThinkingConfig;
   tools?: { functionDeclarations: unknown[] };
   maxTokens?: number;
   temperature?: number;
@@ -435,7 +438,7 @@ export class TurnRunner {
       runtimeModel: input.runtimeModel,
       contents: input.contents,
       systemInstruction: input.systemInstruction,
-      thinking: getThinkingConfig(input.runtimeModel, input.effort),
+      thinking: input.thinkingConfigOverride ?? getThinkingConfig(input.runtimeModel, input.effort),
       maxOutputTokens: Math.min(input.maxTokens ?? maxOutputTokens, maxOutputTokens),
       tools: input.tools ? [input.tools] : undefined,
       sessionId: identity.sessionId,
