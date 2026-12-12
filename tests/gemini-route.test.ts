@@ -87,6 +87,18 @@ describe("native Gemini routes", () => {
     expect(json.usageMetadata).toMatchObject({ promptTokenCount: 5, totalTokenCount: 6 });
   });
 
+  it("accepts a models/ prefixed model param in the URL", async () => {
+    app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1beta/models/models/gemini-3.8-flash:generateContent",
+      headers: { "x-goog-api-key": "test-key" },
+      payload: BODY,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().candidates[0].content.parts[0].text).toBe("ola");
+  });
+
   it("also accepts the Bearer credential", async () => {
     app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
     const res = await app.inject({

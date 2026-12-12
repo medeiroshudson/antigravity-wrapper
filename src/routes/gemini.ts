@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { getPublicModels, resolveRuntimeModel } from "../config/models.js";
 import type { AccountStore } from "../lib/accounts/store.js";
 import { AccountService } from "../lib/accounts/service.js";
@@ -52,14 +52,16 @@ export async function geminiRoutes(app: FastifyInstance, deps: GeminiDeps = {}):
     reply.status(200).send({ models });
   });
 
-  app.post<{ Params: { modelAction: string }; Querystring: { alt?: string } }>(
-    "/v1beta/models/:modelAction",
-    async (request, reply) => {
+  const handlePost = async (
+    request: FastifyRequest<{ Querystring: { alt?: string } }>,
+    reply: FastifyReply,
+    modelAction: string,
+  ): Promise<void> => {
       const log = request.log;
       const body = request.body as unknown;
-      const split = splitModelAction(request.params.modelAction);
+      const split = splitModelAction(modelAction);
       if (!split) {
-        sendGoogleError(reply, 404, `model action not found: ${request.params.modelAction}`);
+        sendGoogleError(reply, 404, `model action not found: ${modelAction}`);
         return;
       }
       const { model, action } = split;
@@ -266,6 +268,15 @@ export async function geminiRoutes(app: FastifyInstance, deps: GeminiDeps = {}):
       } finally {
         if (started) reply.raw.end();
       }
-    },
+  };
+
+  app.post<{ Params: { modelAction: string }; Querystring: { alt?: string } }>(
+    "/v1beta/models/:modelAction",
+    async (request, reply) => handlePost(request, reply, request.params.modelAction),
+  );
+  // Some clients embed the resource-name prefix in the path itself.
+  app.post<{ Params: { modelAction: string }; Querystring: { alt?: string } }>(
+    "/v1beta/models/models/:modelAction",
+    async (request, reply) => handlePost(request, reply, `models/${request.params.modelAction}`),
   );
 }
