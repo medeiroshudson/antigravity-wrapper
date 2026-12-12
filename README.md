@@ -189,6 +189,41 @@ The login uses **OAuth 2.0 Authorization Code with PKCE (S256)**. It requests th
 
 ---
 
+## Native Gemini API
+
+Alongside the OpenAI surface, the wrapper exposes the native Gemini REST
+shape, served by the same Antigravity account pool:
+
+- `POST /v1beta/models/{model}:generateContent`
+- `POST /v1beta/models/{model}:streamGenerateContent?alt=sse`
+- `GET /v1beta/models`
+
+```bash
+curl -s localhost:3000/v1beta/models/gemini-3.8-flash:generateContent \
+  -H "x-goog-api-key: $API_KEY" -H 'Content-Type: application/json' \
+  -d '{"contents":[{"role":"user","parts":[{"text":"oi"}]}]}'
+```
+
+Authentication accepts the usual `Authorization: Bearer $API_KEY` or an
+`x-goog-api-key: $API_KEY` header (what the Google SDKs send). The `?key=`
+query parameter is deliberately not accepted.
+
+Supported request fields: `contents`, `systemInstruction`,
+`generationConfig` (`temperature`, `topP`, `topK`, `maxOutputTokens`,
+`stopSequences`, `responseMimeType`, `responseSchema`, `thinkingConfig`),
+`tools` (`functionDeclarations`, `googleSearch`), and
+`toolConfig.functionCallingConfig.mode` (`AUTO`/`NONE`).
+Anything else — `safetySettings`, `cachedContent`, server-side tools such as
+`codeExecution`, or mode `ANY`/`VALIDATED` — is rejected with a 400
+`INVALID_ARGUMENT` naming the field, never silently dropped. A client-supplied
+`generationConfig.thinkingConfig` takes precedence over the catalog-derived
+thinking configuration. Streaming uses SSE (`alt=sse` is required; there is
+no `[DONE]` sentinel) and tool-call parts arrive in the final event. Model
+availability is exactly the Antigravity catalog of the active pool, and
+unknown upstream finish reasons surface as `STOP`.
+
+---
+
 ## Obtaining the OAuth client credentials
 
 The consent URL needs a `client_id`, and the token exchange needs the matching secret.
