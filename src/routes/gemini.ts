@@ -9,10 +9,10 @@ import { getConversationRegistry } from "../lib/chat/identity.js";
 import { getAccountService, getStore } from "../lib/runtime.js";
 import {
   NativeRequestError,
-  assertAllowedNativeFields,
   buildNativeDeltaChunk,
   buildNativeResponse,
   extractContents,
+  extractNativeExtras,
   extractSystemInstruction,
   googleErrorBody,
   mapGenerationConfig,
@@ -92,7 +92,6 @@ export async function geminiRoutes(app: FastifyInstance, deps: GeminiDeps = {}):
       let generation;
       let mappedTools;
       try {
-        assertAllowedNativeFields(body);
         contents = extractContents(body);
         systemInstruction = extractSystemInstruction(body);
         const record = body as { generationConfig?: unknown; tools?: unknown; toolConfig?: unknown };
@@ -142,6 +141,10 @@ export async function geminiRoutes(app: FastifyInstance, deps: GeminiDeps = {}):
         responseMimeType: generation.responseMimeType,
         responseSchema: generation.responseSchema,
         enableWebSearch: mappedTools.enableWebSearch,
+        extraTools: mappedTools.extraTools,
+        toolConfig: mappedTools.toolConfig,
+        extraRequestFields: extractNativeExtras(body).request,
+        extraGenerationConfigFields: generation.extraFields,
       };
 
       const fail = (error: unknown): boolean => {

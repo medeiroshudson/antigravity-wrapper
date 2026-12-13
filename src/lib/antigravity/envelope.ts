@@ -37,10 +37,15 @@ export interface GeminiRequestBody {
     stopSequences?: string[];
     responseMimeType?: string;
     responseSchema?: unknown;
+    /** Passthrough fields the backend owns (candidateCount, …). */
+    [key: string]: unknown;
   };
-  tools?: GeminiTool[];
+  tools?: Array<GeminiTool | Record<string, unknown>>;
+  toolConfig?: unknown;
   sessionId?: string;
   labels?: Record<string, string>;
+  /** Passthrough root fields from the native client (safetySettings, …). */
+  [key: string]: unknown;
 }
 
 export interface AntigravityRequest {
@@ -65,7 +70,14 @@ export interface EnvelopeInput {
   stopSequences?: string[];
   responseMimeType?: string;
   responseSchema?: unknown;
-  tools?: GeminiTool[];
+  tools?: Array<GeminiTool | Record<string, unknown>>;
+  /** Unknown tool entries forwarded untouched (native route only). */
+  extraTools?: unknown[];
+  /** Client toolConfig forwarded untouched (native route only). */
+  toolConfig?: unknown;
+  /** Unknown root/generationConfig fields forwarded untouched (native route only). */
+  extraRequestFields?: Record<string, unknown>;
+  extraGenerationConfigFields?: Record<string, unknown>;
   enableWebSearch?: boolean;
   sessionId: string;
   labels: Record<string, string>;
@@ -142,6 +154,7 @@ export function newRequestIdentity(
 
 export function buildEnvelope(input: EnvelopeInput): AntigravityRequest {
   const generationConfig: NonNullable<GeminiRequestBody["generationConfig"]> = {
+    ...input.extraGenerationConfigFields,
     maxOutputTokens: input.maxOutputTokens,
     thinkingConfig: input.thinking,
   };
@@ -165,18 +178,25 @@ export function buildEnvelope(input: EnvelopeInput): AntigravityRequest {
   }
 
   const request: GeminiRequestBody = {
+    ...input.extraRequestFields,
     contents: input.contents,
     systemInstruction: { role: "user", parts: [{ text: input.systemInstruction }] },
     generationConfig,
     labels: input.labels,
     sessionId: input.sessionId,
   };
-  const tools: GeminiTool[] = [];
+  if (input.toolConfig !== undefined) {
+    request.toolConfig = input.toolConfig;
+  }
+  const tools: Array<GeminiTool | Record<string, unknown>> = [];
   if (input.enableWebSearch && input.runtimeModel.startsWith("gemini-")) {
     tools.push({ googleSearch: {} });
   }
   if (input.tools && input.tools.length > 0) {
     tools.push(...input.tools);
+  }
+  if (input.extraTools && input.extraTools.length > 0) {
+    tools.push(...(input.extraTools as Array<Record<string, unknown>>));
   }
   if (tools.length > 0) {
     request.tools = tools;

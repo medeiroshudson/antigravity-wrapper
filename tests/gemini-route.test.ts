@@ -146,17 +146,23 @@ describe("native Gemini routes", () => {
     expect(res.json()).toMatchObject({ error: { code: 404, status: "NOT_FOUND" } });
   });
 
-  it("rejects unsupported top-level fields with a named 400", async () => {
-    app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
+  it("forwards unknown top-level and generationConfig fields to the upstream envelope", async () => {
+    const { fetchImpl, envelope } = fetchCapture();
+    app = buildServer("test-key", { store, env: ENV, fetchImpl, logger: false });
     const res = await app.inject({
       method: "POST",
       url: "/v1beta/models/gemini-3.8-flash:generateContent",
       headers: { "x-goog-api-key": "test-key" },
-      payload: { ...BODY, safetySettings: [{ category: "HARM_CATEGORY_HATE_SPEECH" }] },
+      payload: {
+        ...BODY,
+        safetySettings: [{ category: "HARM_CATEGORY_HATE_SPEECH" }],
+        generationConfig: { candidateCount: 2 },
+      },
     });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error.message).toContain("safetySettings");
-    expect(res.json().error.status).toBe("INVALID_ARGUMENT");
+    expect(res.statusCode).toBe(200);
+    const request = (envelope()?.request ?? {}) as Record<string, any>;
+    expect(request.safetySettings).toEqual([{ category: "HARM_CATEGORY_HATE_SPEECH" }]);
+    expect(request.generationConfig.candidateCount).toBe(2);
   });
 
   it("rejects streaming without alt=sse", async () => {

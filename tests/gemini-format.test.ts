@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   splitModelAction,
-  assertAllowedNativeFields,
+  extractNativeExtras,
   extractContents,
   extractSystemInstruction,
   mapGenerationConfig,
@@ -65,18 +65,16 @@ describe("extractSystemInstruction", () => {
   });
 });
 
-describe("assertAllowedNativeFields", () => {
-  it("rejects unknown top-level fields by name", () => {
-    expect(() => assertAllowedNativeFields({ contents: [], safetySettings: [] })).toThrowError(
-      expect.objectContaining({ field: "safetySettings" }),
-    );
-    expect(() => assertAllowedNativeFields({ contents: [] })).not.toThrow();
-  });
-
-  it("accepts a root model field (Bifrost-style clients serialize it; URL wins)", () => {
-    expect(() =>
-      assertAllowedNativeFields({ model: "gemini-4-hydrogen", contents: [] }),
-    ).not.toThrow();
+describe("extractNativeExtras", () => {
+  it("collects unknown top-level fields for passthrough and ignores core fields and model", () => {
+    expect(
+      extractNativeExtras({
+        model: "gemini-4-hydrogen",
+        contents: [],
+        safetySettings: [{ category: "HARM_CATEGORY_HATE_SPEECH" }],
+        generationConfig: {},
+      }),
+    ).toEqual({ request: { safetySettings: [{ category: "HARM_CATEGORY_HATE_SPEECH" }] } });
   });
 });
 
@@ -97,10 +95,8 @@ describe("mapGenerationConfig", () => {
     ).toBe("low");
   });
 
-  it("rejects unknown generationConfig fields by name", () => {
-    expect(() => mapGenerationConfig({ candidateCount: 2 })).toThrowError(
-      expect.objectContaining({ field: "generationConfig.candidateCount" }),
-    );
+  it("collects unknown generationConfig fields as extras for passthrough", () => {
+    expect(mapGenerationConfig({ candidateCount: 2 }).extraFields).toEqual({ candidateCount: 2 });
   });
 
   it("rejects an invalid thinkingLevel by name", () => {
@@ -155,19 +151,19 @@ describe("mapNativeTools", () => {
     expect(decls[0]).toHaveProperty("parametersJsonSchema");
   });
 
-  it("rejects ANY mode and unknown tool kinds by name", () => {
-    expect(() =>
-      mapNativeTools(
-        { tools: [{ functionDeclarations: [] }], toolConfig: { functionCallingConfig: { mode: "ANY" } } },
-        "gemini-3.8-flash",
-      ),
-    ).toThrowError(expect.objectContaining({ field: "toolConfig" }));
-    expect(() => mapNativeTools({ tools: [{ codeExecution: {} }] }, "gemini-3.8-flash")).toThrowError(
-      expect.objectContaining({ field: "tools[0].codeExecution" }),
+  it("forwards toolConfig verbatim (ANY mode included) and unknown tool kinds as extras", () => {
+    const mapped = mapNativeTools(
+      {
+        tools: [{ codeExecution: {} }],
+        toolConfig: { functionCallingConfig: { mode: "ANY" } },
+      },
+      "gemini-3.8-flash",
     );
+    expect(mapped.toolConfig).toEqual({ functionCallingConfig: { mode: "ANY" } });
+    expect(mapped.extraTools).toEqual([{ codeExecution: {} }]);
   });
 
-  it("drops tools on NONE mode", () => {
+  it("still sends declarations on NONE mode (the mode travels verbatim for the backend to judge)", () => {
     const mapped = mapNativeTools(
       {
         tools: [{ functionDeclarations: [{ name: "f", parameters: { type: "object", properties: {} } }] }],
@@ -175,7 +171,8 @@ describe("mapNativeTools", () => {
       },
       "gemini-3.8-flash",
     );
-    expect(mapped.tools).toBeUndefined();
+    expect(mapped.tools).toBeDefined();
+    expect(mapped.toolConfig).toEqual({ functionCallingConfig: { mode: "NONE" } });
   });
 });
 

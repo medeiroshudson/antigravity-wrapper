@@ -39,9 +39,12 @@ export function splitModelAction(
   return null;
 }
 
-// `model` is accepted and ignored: some native clients (e.g. Bifrost's gemini
-// provider) serialize it at the root, but the URL model is authoritative here.
-const ALLOWED_TOP_LEVEL = new Set([
+// Core fields this wrapper consumes. `model` is also core-but-ignored: some
+// native clients (e.g. Bifrost's gemini provider) serialize it at the root,
+// but the URL model is authoritative here. Everything else at the root is
+// forwarded to the backend untouched — the backend owns the standard and
+// decides what to honor or reject.
+const CORE_TOP_LEVEL = new Set([
   "model",
   "contents",
   "systemInstruction",
@@ -50,12 +53,14 @@ const ALLOWED_TOP_LEVEL = new Set([
   "toolConfig",
 ]);
 
-export function assertAllowedNativeFields(body: unknown): void {
+export function extractNativeExtras(body: unknown): { request: Record<string, unknown> } {
   const record = asRecord(body);
-  if (!record) throw unsupported("contents");
-  for (const key of Object.keys(record)) {
-    if (!ALLOWED_TOP_LEVEL.has(key)) throw unsupported(key);
+  const request: Record<string, unknown> = {};
+  if (!record) return { request };
+  for (const [key, value] of Object.entries(record)) {
+    if (!CORE_TOP_LEVEL.has(key)) request[key] = value;
   }
+  return { request };
 }
 
 export function extractContents(body: unknown): GeminiContent[] {
@@ -99,6 +104,8 @@ export interface NativeGenerationMapping {
   responseSchema?: unknown;
   effort: ReasoningEffort;
   thinkingConfigOverride?: ThinkingConfig;
+  /** Unknown generationConfig fields, forwarded to the backend untouched. */
+  extraFields?: Record<string, unknown>;
 }
 
 const ALLOWED_GENERATION_FIELDS = new Set([
@@ -157,10 +164,12 @@ export function mapGenerationConfig(raw: unknown): NativeGenerationMapping {
   if (raw === undefined || raw === null) return { effort: "medium" };
   const gc = asRecord(raw);
   if (!gc) throw unsupported("generationConfig");
-  for (const key of Object.keys(gc)) {
-    if (!ALLOWED_GENERATION_FIELDS.has(key)) throw unsupported(`generationConfig.${key}`);
-  }
   const mapped: NativeGenerationMapping = { effort: "medium" };
+  const extraFields: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(gc)) {
+    if (!ALLOWED_GENERATION_FIELDS.has(key)) extraFields[key] = value;
+  }
+  if (Object.keys(extraFields).length > 0) mapped.extraFields = extraFields;
   if (typeof gc.temperature === "number") mapped.temperature = gc.temperature;
   if (typeof gc.topP === "number") mapped.topP = gc.topP;
   if (typeof gc.topK === "number") mapped.topK = gc.topK;
@@ -181,54 +190,52 @@ export function mapGenerationConfig(raw: unknown): NativeGenerationMapping {
 export function mapNativeTools(
   body: { tools?: unknown; toolConfig?: unknown },
   runtimeModel: string,
-): { tools?: { functionDeclarations: unknown[] }; enableWebSearch: boolean } {
-  let mode: string | undefined;
-  const toolConfig = asRecord(body.toolConfig);
-  if (toolConfig) {
-    for (const key of Object.keys(toolConfig)) {
-      if (key !== "functionCallingConfig") throw unsupported(`toolConfig.${key}`);
-    }
-    const fcc = asRecord(toolConfig.functionCallingConfig);
-    if (fcc) {
-      for (const key of Object.keys(fcc)) {
-        if (key !== "mode") throw unsupported(`toolConfig.functionCallingConfig.${key}`);
-      }
-      if (typeof fcc.mode === "string") mode = fcc.mode;
-    }
-  }
-  if (mode === "ANY" || mode === "VALIDATED") throw unsupported("toolConfig");
-
+): {
+  tools?: { functionDeclarations: unknown[] };
+  enableWebSearch: boolean;
+  /** Unknown tool entries (codeExecution, urlContext, …), forwarded untouched. */
+  extraTools?: unknown[];
+  /** The client's toolConfig, forwarded untouched for the backend to judge. */
+  toolConfig?: unknown;
+} {
   let enableWebSearch = false;
   const declarationsInput: Array<Record<string, unknown>> = [];
+  const extraTools: unknown[] = [];
   if (body.tools !== undefined) {
     if (!Array.isArray(body.tools)) throw unsupported("tools");
     body.tools.forEach((entry, index) => {
       const tool = asRecord(entry);
       if (!tool) throw unsupported(`tools[${index}]`);
+      let handled = false;
       for (const key of Object.keys(tool)) {
-        if (key === "googleSearch") enableWebSearch = true;
-        else if (key === "functionDeclarations") {
+        if (key === "googleSearch") {
+          enableWebSearch = true;
+          handled = true;
+        } else if (key === "functionDeclarations") {
+          handled = true;
           if (Array.isArray(tool.functionDeclarations)) {
             for (const decl of tool.functionDeclarations) {
               const record = asRecord(decl);
               if (record) declarationsInput.push(record);
             }
           }
-        } else {
-          throw unsupported(`tools[${index}].${key}`);
         }
       }
+      if (!handled) extraTools.push(entry);
     });
   }
 
-  if (mode === "NONE") return { enableWebSearch, tools: undefined };
-  if (declarationsInput.length === 0) return { enableWebSearch, tools: undefined };
+  const result: ReturnType<typeof mapNativeTools> = { enableWebSearch };
+  if (body.toolConfig !== undefined) result.toolConfig = body.toolConfig;
+  if (extraTools.length > 0) result.extraTools = extraTools;
+  if (declarationsInput.length === 0) return result;
   const built = buildFunctionDeclarations(declarationsInput, runtimeModel);
   if (built.diagnostics.length > 0) {
     const first = built.diagnostics[0]!;
     throw new NativeRequestError(first.field, first.reason);
   }
-  return { enableWebSearch, tools: built.declarations };
+  result.tools = built.declarations;
+  return result;
 }
 
 export function reverseFinishReason(reason: string): string {

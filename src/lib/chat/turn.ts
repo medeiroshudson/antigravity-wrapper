@@ -65,6 +65,11 @@ export interface TurnInput {
   responseMimeType?: string;
   responseSchema?: unknown;
   enableWebSearch?: boolean;
+  /** Passthrough fields for the native route; absent on the OpenAI path. */
+  extraTools?: unknown[];
+  toolConfig?: unknown;
+  extraRequestFields?: Record<string, unknown>;
+  extraGenerationConfigFields?: Record<string, unknown>;
 }
 
 export interface TurnOutcome {
@@ -441,6 +446,10 @@ export class TurnRunner {
       thinking: input.thinkingConfigOverride ?? getThinkingConfig(input.runtimeModel, input.effort),
       maxOutputTokens: Math.min(input.maxTokens ?? maxOutputTokens, maxOutputTokens),
       tools: input.tools ? [input.tools] : undefined,
+      extraTools: input.extraTools,
+      toolConfig: input.toolConfig,
+      extraRequestFields: input.extraRequestFields,
+      extraGenerationConfigFields: input.extraGenerationConfigFields,
       sessionId: identity.sessionId,
       labels: identity.labels,
       requestId: identity.requestId,

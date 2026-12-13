@@ -208,16 +208,16 @@ Authentication accepts the usual `Authorization: Bearer $API_KEY` or an
 `x-goog-api-key: $API_KEY` header (what the Google SDKs send). The `?key=`
 query parameter is deliberately not accepted.
 
-Supported request fields: `contents`, `systemInstruction`, a root-level
-`model` (accepted and ignored — the URL model wins; Bifrost-style clients
-serialize it there),
+Core request fields the wrapper translates: `contents`, `systemInstruction`, a
+root-level `model` (accepted and ignored — the URL model wins; Bifrost-style
+clients serialize it there),
 `generationConfig` (`temperature`, `topP`, `topK`, `maxOutputTokens`,
-`stopSequences`, `responseMimeType`, `responseSchema`, `thinkingConfig`),
-`tools` (`functionDeclarations`, `googleSearch`), and
-`toolConfig.functionCallingConfig.mode` (`AUTO`/`NONE`).
-Anything else — `safetySettings`, `cachedContent`, server-side tools such as
-`codeExecution`, or mode `ANY`/`VALIDATED` — is rejected with a 400
-`INVALID_ARGUMENT` naming the field, never silently dropped. A client-supplied
+`stopSequences`, `responseMimeType`, `responseSchema`, `thinkingConfig`), and
+`tools` (`functionDeclarations`, `googleSearch`). Everything else —
+`safetySettings`, unknown `generationConfig` fields, server-side tools such as
+`codeExecution`, `toolConfig` in any mode — is forwarded to the backend
+untouched: the backend owns the standard and decides what to honor or reject,
+and its errors come back in native shape. A client-supplied
 `generationConfig.thinkingConfig` takes precedence over the catalog-derived
 thinking configuration. Streaming uses SSE (`alt=sse` is required; there is
 no `[DONE]` sentinel) and tool-call parts arrive in the final event. Model
