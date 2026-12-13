@@ -72,6 +72,12 @@ describe("assertAllowedNativeFields", () => {
     );
     expect(() => assertAllowedNativeFields({ contents: [] })).not.toThrow();
   });
+
+  it("accepts a root model field (Bifrost-style clients serialize it; URL wins)", () => {
+    expect(() =>
+      assertAllowedNativeFields({ model: "gemini-4-hydrogen", contents: [] }),
+    ).not.toThrow();
+  });
 });
 
 describe("mapGenerationConfig", () => {

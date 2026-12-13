@@ -208,7 +208,9 @@ Authentication accepts the usual `Authorization: Bearer $API_KEY` or an
 `x-goog-api-key: $API_KEY` header (what the Google SDKs send). The `?key=`
 query parameter is deliberately not accepted.
 
-Supported request fields: `contents`, `systemInstruction`,
+Supported request fields: `contents`, `systemInstruction`, a root-level
+`model` (accepted and ignored — the URL model wins; Bifrost-style clients
+serialize it there),
 `generationConfig` (`temperature`, `topP`, `topK`, `maxOutputTokens`,
 `stopSequences`, `responseMimeType`, `responseSchema`, `thinkingConfig`),
 `tools` (`functionDeclarations`, `googleSearch`), and

@@ -99,6 +99,19 @@ describe("native Gemini routes", () => {
     expect(res.json().candidates[0].content.parts[0].text).toBe("ola");
   });
 
+  it("accepts a root model field in the body and lets the URL model win", async () => {
+    const { fetchImpl, envelope } = fetchCapture();
+    app = buildServer("test-key", { store, env: ENV, fetchImpl, logger: false });
+    const res = await app.inject({
+      method: "POST",
+      url: "/v1beta/models/gemini-3.8-flash:generateContent",
+      headers: { "x-goog-api-key": "test-key" },
+      payload: { model: "gemini-4-hydrogen", ...BODY },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(envelope()?.model).toContain("gemini-3.8-flash");
+  });
+
   it("also accepts the Bearer credential", async () => {
     app = buildServer("test-key", { store, env: ENV, fetchImpl: fetchOk(), logger: false });
     const res = await app.inject({

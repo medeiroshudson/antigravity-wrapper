@@ -39,7 +39,16 @@ export function splitModelAction(
   return null;
 }
 
-const ALLOWED_TOP_LEVEL = new Set(["contents", "systemInstruction", "generationConfig", "tools", "toolConfig"]);
+// `model` is accepted and ignored: some native clients (e.g. Bifrost's gemini
+// provider) serialize it at the root, but the URL model is authoritative here.
+const ALLOWED_TOP_LEVEL = new Set([
+  "model",
+  "contents",
+  "systemInstruction",
+  "generationConfig",
+  "tools",
+  "toolConfig",
+]);
 
 export function assertAllowedNativeFields(body: unknown): void {
   const record = asRecord(body);
