@@ -43,15 +43,19 @@ export function parseAspectRatio(size?: string): ParseAspectRatioResult {
   }
 }
 
+/** The model used when the client omits `model`; the catalog, not a list here, decides what else is accepted. */
+export const DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-image";
+
 export interface ImageEnvelopeInput {
   projectId: string;
   prompt: string;
   aspectRatio: ImageAspectRatio;
+  model?: string;
 }
 
 export interface AntigravityImageRequest {
   project: string;
-  model: "gemini-3.1-flash-image";
+  model: string;
   requestType: "image_gen";
   userAgent: "antigravity";
   requestId: string;
@@ -74,7 +78,7 @@ export function buildImageEnvelope(input: ImageEnvelopeInput): AntigravityImageR
   const uuid = randomUUID();
   return {
     project: input.projectId,
-    model: "gemini-3.1-flash-image",
+    model: input.model ?? DEFAULT_IMAGE_MODEL,
     requestType: "image_gen",
     userAgent: "antigravity",
     requestId: `image_gen/${timestamp}/${uuid}/1`,

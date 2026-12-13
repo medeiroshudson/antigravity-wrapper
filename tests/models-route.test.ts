@@ -143,11 +143,19 @@ describe("GET /v1/models", () => {
     });
   });
 
-  it("exposes gemini-3.1-flash-image image model with image output modality and no reasoning", async () => {
+  it("exposes catalog image models with text output modality and no reasoning", async () => {
     applyCatalog([
       {
         id: "gemini-3.1-flash-image",
         displayName: "Gemini 3.1 Flash Image",
+        maxTokens: null,
+        maxOutputTokens: null,
+        supportsThinking: false,
+        thinkingBudget: null,
+      },
+      {
+        id: "gemini-nano-banana-3",
+        displayName: "Gemini Nano Banana 3",
         maxTokens: null,
         maxOutputTokens: null,
         supportsThinking: false,
@@ -165,9 +173,10 @@ describe("GET /v1/models", () => {
     expect(imgModel).toBeDefined();
     expect(imgModel?.architecture).toEqual({
       input_modalities: ["text", "image"],
-      output_modalities: ["image"],
+      output_modalities: ["text"],
     });
     expect(imgModel?.reasoning).toBeUndefined();
+    expect(body.data.find((m) => m.id === "gemini-nano-banana-3")).toBeDefined();
   });
 
   it("omits disabled entries and folds -xhigh and -tiered-* variants on /v1/models", async () => {

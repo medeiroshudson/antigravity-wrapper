@@ -48,4 +48,15 @@ describe("image envelope and aspect ratio translation", () => {
     expect(envelope.request.generationConfig.imageConfig.aspectRatio).toBe("16:9");
     expect(envelope.request.generationConfig.candidateCount).toBe(1);
   });
+
+  it("carries an explicit catalog model into the envelope", () => {
+    const envelope = buildImageEnvelope({
+      projectId: "aicode-consumers",
+      prompt: "A maltese dog",
+      aspectRatio: "1:1",
+      model: "gemini-nano-banana-3",
+    });
+
+    expect(envelope.model).toBe("gemini-nano-banana-3");
+  });
 });

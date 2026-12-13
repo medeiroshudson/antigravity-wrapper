@@ -25,6 +25,24 @@ describe("POST /v1/images/generations", () => {
       accessExpiresAt: Date.now() + 3_600_000,
       projectId: "aicode-consumers",
     });
+    applyAccountCatalog("acc-1", [
+      {
+        id: "gemini-3.1-flash-image",
+        displayName: "Gemini 3.1 Flash Image",
+        maxTokens: null,
+        maxOutputTokens: null,
+        supportsThinking: false,
+        thinkingBudget: null,
+      },
+      {
+        id: "gemini-nano-banana-3",
+        displayName: "Gemini Nano Banana 3",
+        maxTokens: null,
+        maxOutputTokens: null,
+        supportsThinking: false,
+        thinkingBudget: null,
+      },
+    ]);
   });
 
   afterEach(() => {
@@ -84,7 +102,7 @@ describe("POST /v1/images/generations", () => {
     expect(res.json().error.message).toMatch(/prompt/i);
   });
 
-  it("rejects unknown model with 400", async () => {
+  it("answers 404 model_not_found for a model outside the catalog", async () => {
     const server = buildTestServer();
     const res = await server.inject({
       method: "POST",
@@ -92,8 +110,8 @@ describe("POST /v1/images/generations", () => {
       headers: { authorization: "Bearer test-key" },
       payload: { prompt: "A cat", model: "dall-e-3" },
     });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error.message).toMatch(/not supported/i);
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error).toMatchObject({ type: "invalid_request_error", code: "model_not_found" });
   });
 
   it("rejects invalid n with 400", async () => {
@@ -196,6 +214,35 @@ describe("POST /v1/images/generations", () => {
 
     expect(res.statusCode).toBe(200);
     expect(capturedBody.model).toBe("gemini-3.1-flash-image");
+  });
+
+  it("passes a catalog image model through to the upstream envelope", async () => {
+    let capturedBody: any;
+    const mockFetch = async (_url: string, init: any) => {
+      capturedBody = JSON.parse(init.body);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          response: {
+            candidates: [
+              { content: { parts: [{ inlineData: { mimeType: "image/jpeg", data: "nano-banana-image" } }] } },
+            ],
+          },
+        }),
+      };
+    };
+
+    const server = buildTestServer(mockFetch as any);
+    const res = await server.inject({
+      method: "POST",
+      url: "/v1/images/generations",
+      headers: { authorization: "Bearer test-key" },
+      payload: { prompt: "Um cachorro maltes", model: "gemini-nano-banana-3" },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(capturedBody.model).toBe("gemini-nano-banana-3");
   });
 
   it("generates multiple images when n > 1", async () => {

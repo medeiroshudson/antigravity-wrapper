@@ -142,7 +142,7 @@ describe("the registry", () => {
     expect(ids).toContain("claude-opus-4-6");
   });
 
-  it("ignores ids outside the families, the internals, disabled entries and unsupported image models", () => {
+  it("ignores ids outside the families, the internals and disabled entries, but keeps image models from the catalog", () => {
     applyCatalog([
       { id: "chat_20706", displayName: "-", maxTokens: 1, maxOutputTokens: 1, supportsThinking: false, thinkingBudget: null },
       { id: "tab_flash_lite_preview", displayName: "-", maxTokens: 1, maxOutputTokens: 1, supportsThinking: false, thinkingBudget: null },
@@ -151,7 +151,7 @@ describe("the registry", () => {
       { id: "gemini-4-hydrogen-disabled", displayName: "Gemini 4 Hydrogen", maxTokens: 1_048_576, maxOutputTokens: 262_144, supportsThinking: true, thinkingBudget: null },
       { id: "llama-4-scout", displayName: "Llama 4 Scout", maxTokens: 1, maxOutputTokens: 1, supportsThinking: false, thinkingBudget: null },
     ]);
-    expect(getPublicModels()).toEqual([]);
+    expect(getPublicModels().map((m) => m.id)).toEqual(["gemini-3-pro-image"]);
   });
 
   it("folds -xhigh and compound -tiered-* suffixes into a single model without leaking variant ids", () => {

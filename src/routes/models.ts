@@ -18,8 +18,7 @@ export async function modelsRoutes(
           .map((account) => account.id),
       );
       const data = getPublicModels(activeIds, Date.now()).map((model) => {
-        const isImageGen = model.id === "gemini-3.1-flash-image";
-        const isVision = /^(gemini-|claude-)/i.test(model.id) || isImageGen;
+        const isVision = /^(gemini-|claude-)/i.test(model.id);
         const supportedEfforts = getSupportedEfforts(model);
 
         return {
@@ -38,7 +37,7 @@ export async function modelsRoutes(
           ...(model.maxTokens > 0 ? { max_output_tokens: model.maxTokens } : {}),
           architecture: {
             input_modalities: isVision ? ["text", "image"] : ["text"],
-            output_modalities: isImageGen ? ["image"] : ["text"],
+            output_modalities: ["text"],
           },
           ...(supportedEfforts
             ? {

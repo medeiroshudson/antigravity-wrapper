@@ -1098,7 +1098,7 @@ To enable Google Search Grounding globally for all Gemini chat requests by defau
 
 ## Image generation
 
-The wrapper implements the standard OpenAI image generation endpoint `POST /v1/images/generations`, backed by the private upstream `gemini-3.1-flash-image` model.
+The wrapper implements the standard OpenAI image generation endpoint `POST /v1/images/generations`. Like the chat routes, there is no hardcoded model list: any model present in the upstream catalog (`fetchAvailableModels`) is passed through to the upstream `image_gen` request, and the upstream decides whether it can synthesize images. Today that catalog carries `gemini-3.1-flash-image` and `gemini-nano-banana-3`.
 
 ### Basic usage
 
@@ -1127,7 +1127,7 @@ curl -s http://127.0.0.1:3000/v1/images/generations \
 
 ### Models and parameters
 
-- **Model:** Accepts `gemini-3.1-flash-image` (default when `model` is omitted). Other model names return HTTP 400 because Google Antigravity only supports image synthesis on this dedicated model.
+- **Model:** Any model in the upstream catalog (default `gemini-3.1-flash-image` when `model` is omitted). A model no active account carries answers HTTP 404 `model_not_found`, as on the chat routes; a catalog model the upstream cannot use for image synthesis fails upstream after the usual failover. Note that `/v1/models` advertises `output_modalities: ["text"]` for every model, image-capable ones included, because the upstream catalog carries no modality field to distinguish them.
 - **Aspect Ratio & Size:** Standard OpenAI `size` strings are translated automatically into upstream aspect ratios:
   - `"1024x1024"`, `"512x512"`, `"256x256"`, `"square"`, or omitted &rarr; `1:1`
   - `"1024x1792"`, `"720x1280"`, `"portrait"` &rarr; `9:16`
@@ -1137,7 +1137,7 @@ curl -s http://127.0.0.1:3000/v1/images/generations \
 - **Delivery Formats (`response_format`):**
   - `"b64_json"` (default): Returns base64 JPEG data directly in `data[].b64_json`.
   - `"url"`: Returns an RFC 2397 Data URI in `data[].url` (`data:image/jpeg;base64,...`), providing instant preview and download compatibility in web UIs without external S3/GCS hosting.
-- **Account Pool & Failover:** Image generation participates in pool load balancing against the Gemini quota bucket (`gemini-5h` / `gemini-weekly`) and follows the same per-account model access and runtime exclusion rules for `gemini-3.1-flash-image`: only accounts whose catalog includes `gemini-3.1-flash-image` (or unrefreshed accounts, ranked behind confirmed ones) are selected, and upstream `404` / `403 license` rejections exclude `(account, "gemini-3.1-flash-image")` for `MODELS_TTL_MS` without changing account status or cooldowns. Automatic failover walks capable accounts on HTTP 429/5xx and per-account `404`/`403 license` rejections; a quota or throttle failure benches the `gemini-` family only, never the whole account, and a `429` with no reset hint belongs to the request so it fails over without cooling anything (see [Cooldowns are per (account, scope, kind)](#how-load-balancing-works)). When no candidate is eligible to call upstream, the route answers `404` (`model_not_found`) if active accounts lack or denied `gemini-3.1-flash-image`, `429` (`rate_limit_error`) if capable accounts exist but are all cooling or out of quota, and `400` (`invalid_request_error`) if the active pool is empty.
+- **Account Pool & Failover:** Image generation participates in pool load balancing against the Gemini quota bucket (`gemini-5h` / `gemini-weekly`) and follows the same per-account model access and runtime exclusion rules for the requested model: only accounts whose catalog includes that model (or unrefreshed accounts, ranked behind confirmed ones) are selected, and upstream `404` / `403 license` rejections exclude `(account, model)` for `MODELS_TTL_MS` without changing account status or cooldowns. Automatic failover walks capable accounts on HTTP 429/5xx and per-account `404`/`403 license` rejections; a quota or throttle failure benches the `gemini-` family only, never the whole account, and a `429` with no reset hint belongs to the request so it fails over without cooling anything (see [Cooldowns are per (account, scope, kind)](#how-load-balancing-works)). When no candidate is eligible to call upstream, the route answers `404` (`model_not_found`) if active accounts lack or denied the requested model, `429` (`rate_limit_error`) if capable accounts exist but are all cooling or out of quota, and `400` (`invalid_request_error`) if the active pool is empty.
 - **Safety Handling:** When a prompt violates upstream content policies, the service immediately returns HTTP 400 `invalid_request_error` with `code: "content_policy_violation"` without burning pool quota or failing over to subsequent accounts.
 
 ### Using with the OpenAI Python SDK

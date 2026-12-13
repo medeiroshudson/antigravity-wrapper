@@ -10,16 +10,9 @@ import { antigravityHeaders } from "../antigravity/rpc.js";
 import { failureScope } from "../antigravity/scope.js";
 import { AllAccountsFailedError } from "../chat/turn.js";
 import { noopLogger, type Logger } from "../logger.js";
-import { buildImageEnvelope, parseAspectRatio } from "./envelope.js";
+import { buildImageEnvelope, DEFAULT_IMAGE_MODEL, parseAspectRatio } from "./envelope.js";
 
 export { AllAccountsFailedError } from "../chat/turn.js";
-
-/**
- * The model every image request is routed with. It names the quota family the account is
- * benched on, so a failure here never parks the whole account: `gemini-` is draining, and
- * `3p-` was never asked.
- */
-const IMAGE_MODEL = "gemini-3.1-flash-image";
 
 export interface GenerateImageResult {
   b64Json: string;
@@ -48,7 +41,7 @@ export class ImageService {
     this.logger = deps.logger ?? noopLogger;
   }
 
-  private applyFailure(accountId: string, error: UpstreamError): void {
+  private applyFailure(accountId: string, error: UpstreamError, model: string): void {
     const service = this.deps.accountService as unknown as Record<string, unknown>;
     if (typeof service.applyFailure === "function") {
       // The model travels with the verdict so the bench lands on its family, not on the
@@ -56,7 +49,7 @@ export class ImageService {
       (service.applyFailure as (id: string, failure: UpstreamError, model?: string) => void)(
         accountId,
         error,
-        IMAGE_MODEL,
+        model,
       );
     } else if (typeof service.markCooldown === "function") {
       service.markCooldown(accountId, error);
@@ -67,17 +60,17 @@ export class ImageService {
     }
   }
 
-  private clearCooldown(accountId: string): void {
+  private clearCooldown(accountId: string, model: string): void {
     const service = this.deps.accountService as unknown as Record<string, unknown>;
     if (typeof service.clearCooldown === "function") {
-      (service.clearCooldown as (id: string, model?: string) => void)(accountId, IMAGE_MODEL);
+      (service.clearCooldown as (id: string, model?: string) => void)(accountId, model);
     }
   }
 
-  private denyModel(accountId: string): void {
+  private denyModel(accountId: string, model: string): void {
     const service = this.deps.accountService as unknown as Record<string, unknown>;
     if (typeof service.denyModel === "function") {
-      (service.denyModel as (id: string, model: string) => void)(accountId, IMAGE_MODEL);
+      (service.denyModel as (id: string, model: string) => void)(accountId, model);
     }
   }
 
@@ -104,7 +97,8 @@ export class ImageService {
   }
 
   private async generateSingle(prompt: string, options?: GenerateImageOptions): Promise<GenerateImageResult> {
-    const candidates = await this.deps.accountService.orderFor(IMAGE_MODEL);
+    const model = options?.model ?? DEFAULT_IMAGE_MODEL;
+    const candidates = await this.deps.accountService.orderFor(model);
     if (!candidates || candidates.length === 0) {
       throw new AllAccountsFailedError([]);
     }
@@ -136,6 +130,7 @@ export class ImageService {
           projectId,
           prompt,
           aspectRatio,
+          model,
         });
 
         const headers = antigravityHeaders(fresh.accessToken ?? "", { env: this.deps.env });
@@ -144,7 +139,7 @@ export class ImageService {
         const result = await this.executeUpstream(candidate.id, headers, body, prompt, options?.signal);
         this.markUsed(candidate.id);
         // Serving the family is the evidence its wait is over.
-        this.clearCooldown(candidate.id);
+        this.clearCooldown(candidate.id, model);
         return result;
       } catch (error) {
         if (error instanceof ClientDisconnectedError) {
@@ -160,7 +155,7 @@ export class ImageService {
             definitiveError ??= error;
             // Only model/license refusals exclude the account; client payload errors do not.
             if (error.kind === "model_not_found" || error.kind === "license") {
-              this.denyModel(candidate.id);
+              this.denyModel(candidate.id, model);
             }
           }
 
@@ -168,7 +163,7 @@ export class ImageService {
           // nothing: cooling on it is what took three accounts out of the pool per request
           // on 2026-11-15. The loop still tries the next account, as the chat path does.
           if (failureScope(error) === "account") {
-            this.applyFailure(candidate.id, error);
+            this.applyFailure(candidate.id, error, model);
           }
           failures.push({
             accountId: candidate.id,

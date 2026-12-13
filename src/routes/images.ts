@@ -2,15 +2,16 @@ import type { FastifyInstance } from "fastify";
 import type { AccountStore } from "../lib/accounts/store.js";
 import { AccountService } from "../lib/accounts/service.js";
 import { getAccountService, getStore } from "../lib/runtime.js";
+import { DEFAULT_IMAGE_MODEL } from "../lib/images/envelope.js";
 import { ImageService } from "../lib/images/service.js";
+import { getPublicModels } from "../config/models.js";
 import { ClientDisconnectedError, isPoolRateLimited, UpstreamError } from "../lib/antigravity/errors.js";
 import { AllAccountsFailedError } from "../lib/chat/turn.js";
 import { toOpenAIErrorBody } from "../lib/openai-format/index.js";
 import { t } from "../i18n/index.js";
 import { poolDetailMessage, wireClientDisconnect } from "./chat.js";
 
-export const VALID_IMAGE_MODELS = new Set(["gemini-3.1-flash-image"]);
-export const DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-image";
+export { DEFAULT_IMAGE_MODEL };
 
 export interface ImagesRouteDeps {
   store?: AccountStore;
@@ -63,11 +64,8 @@ export async function imagesRoutes(
     }
 
     const model = body.model === undefined || body.model === null ? DEFAULT_IMAGE_MODEL : body.model;
-    if (typeof model !== "string" || !VALID_IMAGE_MODELS.has(model)) {
-      const mapped = toOpenAIErrorBody(
-        new Error(`Model '${String(body.model)}' is not supported. Supported models: ${[...VALID_IMAGE_MODELS].join(", ")}`),
-        400,
-      );
+    if (typeof model !== "string") {
+      const mapped = toOpenAIErrorBody(new Error(`Model '${String(body.model)}' is not supported`), 400);
       reply.status(400).send(mapped.body);
       return;
     }
@@ -128,6 +126,21 @@ export async function imagesRoutes(
 
     const accounts =
       deps.imageService && !deps.store && !deps.accountService ? undefined : resolveAccounts();
+
+    // Like the chat route, the upstream catalog is the only allowlist: a model no active
+    // account carries is answered here, and anything the catalog carries is the upstream's
+    // call. An empty pool falls through to the pool verdicts below.
+    if (
+      !deps.imageService &&
+      activeIds &&
+      activeIds.size > 0 &&
+      !getPublicModels(activeIds, Date.now()).some((catalogModel) => catalogModel.id === model)
+    ) {
+      log.warn({ model }, "model not in catalog");
+      const mapped = toOpenAIErrorBody(new Error(t("chat.modelNotFound", { model })), 404);
+      reply.status(404).send(mapped.body);
+      return;
+    }
 
     if (
       !deps.imageService &&

@@ -55,6 +55,44 @@ describe("ImageService", () => {
     expect(sentBody.request.contents[0].parts[0].text).toBe("A futuristic car");
   });
 
+  it("routes the requested catalog model to pool selection, the envelope and cooldown clearing", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        response: {
+          candidates: [
+            { content: { parts: [{ inlineData: { mimeType: "image/jpeg", data: "nano-banana-bytes" } }] } },
+          ],
+        },
+      }),
+    });
+
+    const mockAccountService = {
+      orderFor: vi.fn().mockResolvedValue([{ id: "acc-1", email: "user@test.com", priority: 1 }]),
+      ensureFresh: vi.fn().mockResolvedValue({
+        id: "acc-1",
+        accessToken: "test-token",
+        projectId: "aicode-consumers",
+      }),
+      markUsed: vi.fn(),
+      clearCooldown: vi.fn(),
+      applyFailure: vi.fn(),
+    };
+
+    const service = new ImageService({
+      accountService: mockAccountService as any,
+      fetchImpl: mockFetch as any,
+    });
+
+    const result = await service.generate("A maltese dog", { model: "gemini-nano-banana-3" });
+    expect(result[0]?.b64Json).toBe("nano-banana-bytes");
+    expect(mockAccountService.orderFor).toHaveBeenCalledWith("gemini-nano-banana-3");
+    expect(mockAccountService.clearCooldown).toHaveBeenCalledWith("acc-1", "gemini-nano-banana-3");
+    const [, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string).model).toBe("gemini-nano-banana-3");
+  });
+
   it("fails over to next account on upstream 429", async () => {
     const mockFetch = vi
       .fn()

@@ -103,7 +103,6 @@ function isCatalogModel(id: string): boolean {
   if (!/^(gemini-|claude-|gpt-)/i.test(id)) return false;
   if (/^(chat_|tab_)/i.test(id)) return false;
   if (/-disabled$/i.test(id)) return false;
-  if (/image/i.test(id) && id.toLowerCase() !== "gemini-3.1-flash-image") return false;
   return true;
 }
 
